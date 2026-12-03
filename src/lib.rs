@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! SigmaOS-camera-application: camera application component model.
 //!
 //! Real implementation: cameras, events, validation, deterministic storage.
