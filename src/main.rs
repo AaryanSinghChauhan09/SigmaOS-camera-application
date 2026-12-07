@@ -1,164 +1,193 @@
-//! SigmaOS-camera-application — CLI over the persistent camera store.
+//! SigmaOS-camera-application — V4L2 camera control CLI.
 //!
 //! Commands:
-//!   camera add <id> <name> [kind] [detail]
-//!   camera list
-//!   event add <id> <subject> [detail] [timestamp]
-//!   event list
-//!   stats
+//!   list                          enumerate /dev/video* devices
+//!   info [dev]                    QUERYCAP (card/driver/caps)
+//!   controls [dev]                list all V4L2 controls + values
+//!   get <dev> <ctrl>              get one control (name or 0x…)
+//!   set <dev> <ctrl> <value>      set a control
+//!   formats [dev]                 list capture pixel formats
+//!   caps [dev]                    human-readable capability list
 //!
-//! Store location: `--store PATH`, `$SIGMAOS_CAMERA_APPLICATION_STORE`, else
-//! `$XDG_STATE_HOME/sigmaos/camera-application.db`.
+//! `dev` defaults to the first /dev/video* node.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use camera_application::{Camera, CameraApplication, Event};
+use camera_application::{
+    capability_names, get_control, list_controls, list_devices, list_formats, querycap,
+    resolve_control_id, set_control,
+};
 
 fn fail(msg: impl std::fmt::Display) -> ExitCode {
-    eprintln!("sigmaos-camera-application: {msg}");
-    ExitCode::FAILURE
+    eprintln!("sigmaos-camera: {msg}");
+    ExitCode::from(1)
 }
 
-fn usage() -> ! {
-    eprintln!(
-        "usage: sigmaos-camera-application [--store PATH] <command>\n\
-         \n\
-         commands:\n\
-         \x20 camera add <id> <name> [kind] [detail]\n\
-         \x20 camera list\n\
-         \x20 event add <id> <subject> [detail] [timestamp]\n\
-         \x20 event list\n\
-         \x20 stats"
-    );
-    std::process::exit(2);
+fn usage() -> ExitCode {
+    eprintln!("usage: sigmaos-camera <list|info|controls|get|set|formats|caps> [dev] [args...]");
+    ExitCode::from(2)
 }
 
-fn store_path(args: &[String]) -> Result<(PathBuf, Vec<String>), ExitCode> {
-    let mut path = std::env::var("SIGMAOS_CAMERA_APPLICATION_STORE")
-        .map(PathBuf::from)
-        .ok()
-        .or_else(|| {
-            std::env::var("XDG_STATE_HOME")
-                .ok()
-                .map(|d| PathBuf::from(d).join("sigmaos/camera-application.db"))
-        })
-        .or_else(|| {
-            std::env::var("HOME")
-                .ok()
-                .map(|h| PathBuf::from(h).join(".local/state/sigmaos/camera-application.db"))
-        })
-        .unwrap_or_else(|| PathBuf::from("camera-application.db"));
-    let mut rest = Vec::new();
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        if a == "--store" {
-            match it.next() {
-                Some(p) => path = PathBuf::from(p),
-                None => return Err(fail("--store requires a path")),
-            }
-        } else {
-            rest.push(a.clone());
+fn pick_dev(arg: Option<&String>) -> Result<PathBuf, String> {
+    if let Some(p) = arg {
+        let p = PathBuf::from(p);
+        if !p.exists() {
+            return Err(format!("device not found: {}", p.display()));
         }
+        return Ok(p);
     }
-    Ok((path, rest))
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    let devs = list_devices().map_err(|e| e.to_string())?;
+    devs.into_iter()
+        .next()
+        .ok_or_else(|| "no /dev/video* devices".to_string())
 }
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == "--help" || a == "-h") {
-        usage();
-    }
-    let (path, rest) = match store_path(&args) {
-        Ok(v) => v,
-        Err(code) => return code,
+    let Some(cmd) = args.first() else {
+        return usage();
     };
-    let mut store = match CameraApplication::load_from(&path) {
-        Ok(s) => s,
-        Err(e) => return fail(format!("cannot load {}: {e}", path.display())),
-    };
-    let (cmd, rest) = match rest.split_first() {
-        Some((c, sub)) => (c.as_str(), sub),
-        None => usage(),
-    };
-
-    let mut dirty = false;
-    match cmd {
-        "camera" => match rest.first().map(String::as_str) {
-            Some("add") => {
-                let (id, name) = match (rest.get(1), rest.get(2)) {
-                    (Some(i), Some(n)) => (i.clone(), n.clone()),
-                    _ => usage(),
-                };
-                let kind = rest.get(3).cloned().unwrap_or_else(|| "default".into());
-                let detail = rest.get(4).cloned().unwrap_or_default();
-                match store.add_camera(Camera {
-                    id,
-                    name,
-                    kind,
-                    detail,
-                }) {
-                    Ok(()) => dirty = true,
-                    Err(e) => return fail(e),
+    match cmd.as_str() {
+        "list" => match list_devices() {
+            Ok(devs) => {
+                for d in devs {
+                    match querycap(&d) {
+                        Ok(i) => println!(
+                            "{}: {} ({}) caps={}",
+                            d.display(),
+                            i.card,
+                            i.driver,
+                            capability_names(i.capabilities).join(",")
+                        ),
+                        Err(e) => println!("{}: (querycap failed: {e})", d.display()),
+                    }
                 }
+                ExitCode::SUCCESS
             }
-            Some("list") => {
-                for it in store.cameras() {
-                    println!("{}\t{}\t{}\t{}", it.id, it.name, it.kind, it.detail);
-                }
-            }
-            _ => usage(),
+            Err(e) => fail(e),
         },
-        "event" => match rest.first().map(String::as_str) {
-            Some("add") => {
-                let (id, subject) = match (rest.get(1), rest.get(2)) {
-                    (Some(i), Some(s)) => (i.clone(), s.clone()),
-                    _ => usage(),
-                };
-                let detail = rest.get(3).cloned().unwrap_or_default();
-                let timestamp = match rest.get(4) {
-                    Some(t) => match t.parse::<u64>() {
-                        Ok(v) => v,
-                        Err(_) => return fail(format!("invalid timestamp: {t}")),
-                    },
-                    None => now(),
-                };
-                match store.add_event(Event {
-                    id,
-                    subject,
-                    detail,
-                    timestamp,
-                }) {
-                    Ok(()) => dirty = true,
-                    Err(e) => return fail(e),
+        "info" => {
+            let dev = match pick_dev(args.get(1)) {
+                Ok(d) => d,
+                Err(e) => return fail(e),
+            };
+            match querycap(&dev) {
+                Ok(i) => {
+                    println!("path:        {}", i.path.display());
+                    println!("driver:      {}", i.driver);
+                    println!("card:        {}", i.card);
+                    println!("bus_info:    {}", i.bus_info);
+                    println!("version:     0x{:08x}", i.version);
+                    println!("capabilities: 0x{:08x}", i.capabilities);
+                    println!(
+                        "caps:        {}",
+                        capability_names(i.capabilities).join(", ")
+                    );
+                    ExitCode::SUCCESS
                 }
+                Err(e) => fail(format!("querycap: {e}")),
             }
-            Some("list") => {
-                for e in store.events() {
-                    println!("{}\t{}\t{}\t{}", e.id, e.subject, e.timestamp, e.detail);
+        }
+        "caps" => {
+            let dev = match pick_dev(args.get(1)) {
+                Ok(d) => d,
+                Err(e) => return fail(e),
+            };
+            match querycap(&dev) {
+                Ok(i) => {
+                    for c in capability_names(i.capabilities) {
+                        println!("{c}");
+                    }
+                    ExitCode::SUCCESS
                 }
+                Err(e) => fail(format!("querycap: {e}")),
             }
-            _ => usage(),
-        },
-        "stats" => {
-            println!("cameras: {}", store.camera_count());
-            println!("events: {}", store.event_count());
+        }
+        "controls" => {
+            let dev = match pick_dev(args.get(1)) {
+                Ok(d) => d,
+                Err(e) => return fail(e),
+            };
+            match list_controls(&dev) {
+                Ok(ctrls) => {
+                    for c in ctrls {
+                        println!(
+                            "{:#010x} {:<32} value={:<8} min={} max={} step={} default={}",
+                            c.id, c.name, c.value, c.minimum, c.maximum, c.step, c.default
+                        );
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(e) => fail(format!("controls: {e}")),
+            }
+        }
+        "get" => {
+            let (Some(dev_a), Some(ctrl_a)) = (args.get(1), args.get(2)) else {
+                return usage();
+            };
+            let dev = match pick_dev(Some(dev_a)) {
+                Ok(d) => d,
+                Err(e) => return fail(e),
+            };
+            let Some(id) = resolve_control_id(ctrl_a) else {
+                return fail(format!("unknown control: {ctrl_a}"));
+            };
+            match get_control(&dev, id) {
+                Ok(c) => {
+                    println!("{}: {}", c.name, c.value);
+                    println!(
+                        "  id={} min={} max={} step={} default={}",
+                        c.id, c.minimum, c.maximum, c.step, c.default
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(e) => fail(format!("get: {e}")),
+            }
+        }
+        "set" => {
+            let (Some(dev_a), Some(ctrl_a), Some(val_a)) = (args.get(1), args.get(2), args.get(3))
+            else {
+                return usage();
+            };
+            let dev = match pick_dev(Some(dev_a)) {
+                Ok(d) => d,
+                Err(e) => return fail(e),
+            };
+            let Some(id) = resolve_control_id(ctrl_a) else {
+                return fail(format!("unknown control: {ctrl_a}"));
+            };
+            let Ok(value) = val_a.parse::<i32>() else {
+                return fail(format!("bad value: {val_a}"));
+            };
+            // clamp to known range when queryable
+            let clamped = match get_control(&dev, id) {
+                Ok(c) => value.clamp(c.minimum, c.maximum),
+                Err(_) => value,
+            };
+            match set_control(&dev, id, clamped) {
+                Ok(()) => {
+                    println!("set {} = {}", ctrl_a, clamped);
+                    ExitCode::SUCCESS
+                }
+                Err(e) => fail(format!("set: {e}")),
+            }
+        }
+        "formats" => {
+            let dev = match pick_dev(args.get(1)) {
+                Ok(d) => d,
+                Err(e) => return fail(e),
+            };
+            match list_formats(&dev) {
+                Ok(fmts) => {
+                    for f in fmts {
+                        println!("{}", f.pixelformat);
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(e) => fail(format!("formats: {e}")),
+            }
         }
         _ => usage(),
     }
-
-    if dirty {
-        if let Err(e) = store.save_to(&path) {
-            return fail(format!("cannot save {}: {e}", path.display()));
-        }
-    }
-    ExitCode::SUCCESS
 }

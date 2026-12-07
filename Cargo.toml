@@ -8,3 +8,6 @@ description = "SigmaOS camera-application component - desktop_applications"
 [lib]
 name = "camera_application"
 path = "src/lib.rs"
+
+[dependencies]
+libc = "0.2.191"
