@@ -1,6 +1,6 @@
 ---
 name: sigmaos-camera-application-maintenance
-description: Maintain SigmaOS-camera-application (system): Camera Application
+description: "Maintain SigmaOS-camera-application (system): Camera Application"
 ---
 
 # SigmaOS-camera-application Maintenance & Parity Skill
