@@ -7,7 +7,7 @@ description = "Camera Application"
 upstream = []
 
 [contract]
-provides = ["component"]
+provides = ["sigmaos-camera-application"]
 depends_on = []
 
 [maturity]
