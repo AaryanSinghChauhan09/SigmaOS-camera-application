@@ -1,6 +1,6 @@
 # SigmaOS-camera-application Component Wiki
 
-Camera Application
+V4L2 camera backend.
 
 ## Component contract
 

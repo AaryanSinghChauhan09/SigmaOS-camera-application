@@ -4,7 +4,7 @@
 
 ## 1. Current Working Status
 
-- **Description:** Camera Application
+- **Description:** V4L2 camera backend.
 - **Working State:** **Implemented & Tested**
 - **Component Metadata:** Name `SigmaOS-camera-application` · Version `0.1.0` · Kind `desktop_applications` · Category `Desktop Applications`
 - **Declared Maturity:** `Implemented` | **Active Registry (`COMPONENTS-ACTIVE.toml`):** No

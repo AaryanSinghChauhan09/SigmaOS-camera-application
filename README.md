@@ -1,6 +1,6 @@
 # SigmaOS-camera-application
 
-- **Description:** Camera Application
+- **Description:** V4L2 camera backend.
 - **Language:** rust · **Maturity:** Implemented
 - **Implementation:** Rust crate — 2 source file(s), ~729 non-empty LOC
 - **Tests:** `tests/` present

@@ -3,7 +3,7 @@ name = "SigmaOS-camera-application"
 tier = 2
 stability = "beta"
 language = "rust"
-description = "Camera Application"
+description = "V4L2 camera backend."
 upstream = []
 
 [contract]
