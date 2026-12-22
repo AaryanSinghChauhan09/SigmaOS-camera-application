@@ -4,7 +4,7 @@ Camera Application
 
 ## Component contract
 
-- **Provides:** component
+- **Provides:** `sigmaos-camera-application`
 - **Maturity:** Implemented
 - **Language:** rust
 
